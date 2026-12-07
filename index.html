@@ -71,6 +71,10 @@ input[type=checkbox]{width:48px;height:28px;accent-color:var(--acc);flex:none}
 select{min-height:44px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px;font-size:16px}
 .tips ul{padding-left:20px;margin:0}.tips li{margin-bottom:8px}.tips{color:var(--mut);font-size:15px}.tips h3{color:var(--ink)}
 .attr{color:var(--mut);font-size:13px;margin:8px 0 0}
+.tg{font:800 22px/1.1 "Barlow Condensed",sans-serif;margin:18px 0 8px;color:var(--acc)}
+.trip{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:start;padding:12px 0;border-top:1.5px solid var(--line)}
+.trip b{display:block;font-size:17px}.trip small{color:var(--mut);white-space:nowrap}.trip p{margin:4px 0 0;font-size:15px;color:var(--mut)}
+.trip button{min-width:84px}
 /* run view */
 #nav,#plan{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--bg)}
 .sign{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;align-items:center;padding:calc(12px + env(safe-area-inset-top)) 16px 12px;background:#141414;color:#fff}
@@ -143,6 +147,8 @@ select{min-height:44px;border:1.5px solid var(--line);border-radius:10px;backgro
     <h3>Your routes</h3>
     <ul id="list"></ul>
     <button id="sample" class="link">Load the sample route</button>
+    <h3 id="tripsH" hidden>Ready-made routes</h3>
+    <div id="trips"></div>
   </section>
   <section class="band">
     <h3>Settings</h3>
@@ -301,7 +307,7 @@ function build(r){
     else{g={i,dl,last:i};groups.push(g)}}}
   groups.forEach(g=>{const w=dAt(g.i,9);if(Math.sign(w)===Math.sign(g.dl)&&Math.abs(w)>Math.abs(g.dl))g.dl=w});
   const tt=[];for(const g of groups){const l=tt[tt.length-1];
-    if(l&&(g.i-l.i)*5<30&&Math.sign(g.dl)===Math.sign(l.dl)){if(Math.abs(g.dl)>Math.abs(l.dl))tt[tt.length-1]=g}else tt.push(g)}
+    if(l&&(g.i-l.i)*5<30&&(Math.sign(g.dl)===Math.sign(l.dl)||(Math.abs(g.dl)>=150&&Math.abs(l.dl)>=150))){if(Math.abs(g.dl)>Math.abs(l.dl))tt[tt.length-1]=g}else tt.push(g)}
   const nm=(r.names||[]).map(s=>{const q=toXY(s.lat,s.lng);return{x:q[0],y:q[1],name:s.name}});
   const atJunction=i=>nm.some(s=>Math.hypot(s.x-P[i].x,s.y-P[i].y)<25);
   const turns=tt.filter(t=>P[t.i].d>10&&P[t.i].d<d-10&&(!r.dec||Math.abs(t.dl)>=55||atJunction(t.i))).map((t,j)=>{
@@ -342,13 +348,20 @@ const drawRoute=(m,grp,B)=>drawLine(m,grp,B.P.map(p=>[p.lat,p.lng]),B.turns.map(
 /* ---------- route library ---------- */
 const save=()=>{const ok=store.set('rr-routes',routes);store.set('rr-sel',selId);return ok};
 function addRoute(r,autoName){const b=build(r);if(b.total<20)throw new Error('That route is too short to run.');
-  const rec={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:r.name,pts:r.pts,names:r.names||[],dec:!!r.dec,len:b.total,nt:b.turns.length};
+  const rec={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:r.name,pts:r.pts,names:r.names||[],dec:!!r.dec,tripId:r.tripId||null,len:b.total,nt:b.turns.length};
   routes.unshift(rec);selId=rec.id;if(!save())msg('Route loaded, but this browser could not save it for next time.',true);select(selId);
   if(autoName&&!inFrame&&navigator.onLine!==false&&b.turns.length)addNames(rec,true);return rec}
 function msg(t,err){const m=$('#msg');m.textContent=t;m.className=err?'err':''}
 function renderList(){
   $('#list').innerHTML=routes.length?routes.map(r=>`<li><button class="rt${r.id===selId?' on':''}" data-id="${esc(r.id)}"><span>${esc(r.name)}</span><small>${fmt(r.len)} · ${r.nt} turns</small></button></li>`).join('')
-    :'<li class="empty">No routes yet. Make one, add a file, or try the sample.</li>'}
+    :'<li class="empty">No routes yet. Make one, add a file, or try the sample.</li>';renderTrips()}
+let trips=[];
+function renderTrips(){const el=$('#trips');if(!el)return;$('#tripsH').hidden=!trips.length;const groups={};
+  trips.forEach(t=>(groups[t.trip]=groups[t.trip]||[]).push(t));
+  el.innerHTML=Object.entries(groups).map(([g,ts])=>`<p class="tg">${esc(g)}</p>`+ts.map(t=>{let B;try{B=build(t)}catch(e){return ''}
+    const have=routes.some(r=>r.tripId===t.id);
+    return `<div class="trip"><div><b>${esc(t.name)}</b><small>${fmt(B.total)} · ${B.turns.length} turns${B.loop?' · loop':' · one way'}</small><p>${esc(t.desc||'')}</p></div><button data-trip="${esc(t.id)}"${have?' disabled':''}>${have?'Added':'Add'}</button></div>`}).join('')).join('')}
+fetch('trips.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(j=>{if(j&&Array.isArray(j.trips)){trips=j.trips.filter(t=>t&&Array.isArray(t.pts)&&t.pts.length>1);renderTrips()}}).catch(()=>{});
 let pgrp=[];
 function select(id){const r=routes.find(x=>x.id===id);selId=r?r.id:null;store.set('rr-sel',selId);renderList();
   $('#sel').hidden=!r;if(!r){R=null;return}
@@ -385,6 +398,9 @@ dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('over')})
 dz.addEventListener('dragleave',()=>dz.classList.remove('over'));
 dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('over');readFile(e.dataTransfer.files[0])});
 $('#list').addEventListener('click',e=>{const b=e.target.closest('.rt');if(b)select(b.dataset.id)});
+$('#trips').addEventListener('click',e=>{const b=e.target.closest('button[data-trip]');if(!b)return;const t=trips.find(x=>x.id===b.dataset.trip);if(!t)return;
+  try{const rec=addRoute({name:String(t.name).slice(0,80),pts:tidy(t.pts),names:Array.isArray(t.names)?t.names:[],dec:!!t.dec,tripId:t.id},false);
+    msg(`Added "${rec.name}". Open it here and tap Start run when you're at the start.`);$('#sel').scrollIntoView({behavior:'smooth',block:'start'})}catch(err){msg(err.message,true)}});
 $('#sample').addEventListener('click',()=>{
   const c=[[41.8846,-87.6247],[41.8768,-87.6245],[41.8767,-87.6200],[41.8726,-87.6199],[41.8725,-87.6152],[41.8790,-87.6146],[41.8851,-87.6141],[41.8849,-87.6200],[41.8846,-87.6247]];
   try{addRoute({name:'Sample loop, Grant Park, Chicago',pts:c,names:[{lat:41.8768,lng:-87.6245,name:'East Jackson Drive'},{lat:41.8767,lng:-87.6200,name:'South Columbus Drive'},{lat:41.8726,lng:-87.6199,name:'East Balbo Drive'}]});msg('Sample added. It is a simplified loop drawn for testing.')}catch(e){msg(e.message,true)}});
@@ -513,7 +529,15 @@ function onFix(lat,lng,acc,ts){
   let m;
   if(!st.started)m=near(x,y,-1,R.loop?R.total-80:R.total+1);
   else{m=near(x,y,st.prog-60,st.prog+350);
-    if(m.dist>thr){const g=near(x,y,-1,R.total+1);if(g.dist<=thr&&!(R.loop&&g.d>R.total-80&&st.prog<R.total/2))m=g}}
+    if(m.dist>thr){const g=near(x,y,-1,R.total+1);
+      if(g.dist<=thr&&!(R.loop&&g.d>R.total-80&&st.prog<R.total/2)){
+        if(Math.abs(g.d-st.prog)<=400)m=g;
+        else{/* a big skip along the route: only accept it if it persists and you're moving that way */
+          const i=idxAt(g.d),j=Math.min(R.P.length-1,i+4),rb=brg([R.P[i].x,R.P[i].y],[R.P[j].x,R.P[j].y]);
+          const ok=hd!==null&&Math.abs(norm(hd-rb))<60;
+          st.jumpN=ok&&st.jumpD!==null&&Math.abs(g.d-st.jumpD)<80?st.jumpN+1:(ok?1:0);st.jumpD=g.d;
+          if(st.jumpN>=5){m=g;st.jumpN=0}}}}
+    else st.jumpN=0}
   if(m.dist<=(st.off?thr*.75:thr)){
     st.offN=0;
     if(st.off){st.off=false;st.guide=null;if(st.started){vib([80]);cue('Back on route. '+(st.done?'':aheadPhrase()),[660,990])}}
@@ -571,7 +595,7 @@ function startRun(demo){
   if(!R)return;
   try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
   try{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(' '))}catch(e){}
-  st={prog:0,started:false,off:false,offN:0,offTimes:0,lastOffSay:0,ann:{},split:1,wrong:0,lastWrong:-1e12,done:false,t0:null,now:0,hist:[],demo,fix:null,follow:true,guide:null};
+  st={prog:0,jumpN:0,jumpD:null,started:false,off:false,offN:0,offTimes:0,lastOffSay:0,ann:{},split:1,wrong:0,lastWrong:-1e12,done:false,t0:null,now:0,hist:[],demo,fix:null,follow:true,guide:null};
   $('#setup').hidden=true;$('#nav').hidden=false;$('#demoBadge').hidden=!demo;$('#recenter').hidden=true;
   $('#mute').textContent=muted?'Voice off':'Voice on';window.scrollTo(0,0);
   if(hasL){if(!nmap){nmap=mkMap($('#map'));nmap.on('dragstart',()=>{if(st){st.follow=false;$('#recenter').hidden=false}})}

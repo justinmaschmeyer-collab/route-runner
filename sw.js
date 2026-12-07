@@ -1,8 +1,8 @@
 // Route Runner service worker: keeps the app usable offline and reuses map tiles you have already viewed.
 // Map tiles follow the OpenStreetMap tile policy: no prefetching; a tile is reused while fresh
 // (server max-age, or 7 days if none), refreshed when online, and an old copy is used only when offline.
-const APP = 'rr-app-v2', TILES = 'rr-tiles-v1', LIBS = 'rr-libs-v1', MAX_TILES = 4000;
-const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png',
+const APP = 'rr-app-v3', TILES = 'rr-tiles-v1', LIBS = 'rr-libs-v1', MAX_TILES = 4000;
+const SHELL = ['./', './index.html', './manifest.webmanifest', './trips.json', './icon-192.png', './icon-512.png',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css'];
 
