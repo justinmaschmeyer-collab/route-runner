@@ -90,6 +90,8 @@ select{min-height:44px;border:1.5px solid var(--line);border-radius:10px;backgro
 .leaflet-container{background:var(--panel);font:inherit}
 .float{position:absolute;z-index:500;box-shadow:0 2px 10px #0004}
 #recenter{right:12px;bottom:28px}
+#vbadge{left:12px;right:12px;bottom:84px;background:#fff4d6;color:#4a3500;border:1px solid #e0b84a;border-radius:10px;font-size:14px;font-weight:600;text-align:left;min-height:44px;padding:8px 12px}
+.vtest{display:flex;gap:10px;align-items:center;flex-wrap:wrap}#vstat{font-size:14px;line-height:1.4}#vstat.bad{color:#b3261e}#vstat ol{margin:6px 0 0 18px;padding:0}
 #demoBadge{left:12px;top:12px;background:var(--ink);color:var(--bg);border-radius:10px;padding:4px 4px 4px 12px;display:flex;gap:8px;align-items:center;font-weight:700;font-size:14px}
 #demoBadge button{min-height:36px;background:var(--acc);border:0;color:#fff}
 #stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1.5px solid var(--line)}
@@ -155,6 +157,7 @@ select{min-height:44px;border:1.5px solid var(--line);border-radius:10px;backgro
     <div class="set">
       <div class="setrow"><span>Distances in</span><div class="seg" id="units"><button data-v="mi">Miles</button><button data-v="km">Km</button></div></div>
       <label for="voice"><span>Spoken directions</span><input type="checkbox" id="voice"></label>
+      <div class="setrow vtest"><button id="vtest" type="button">Test voice</button><div id="vstat">Tap to check that spoken directions play on this phone.</div></div>
       <label for="chime"><span>Attention chime before each direction (cuts through podcasts)</span><input type="checkbox" id="chime"></label>
       <label for="splits"><span>Announce each mile or km</span><input type="checkbox" id="splits"></label>
       <label for="offd"><span>Warn when off route by</span>
@@ -169,6 +172,8 @@ select{min-height:44px;border:1.5px solid var(--line);border-radius:10px;backgro
       <li><b>Keep the screen on.</b> Phones pause GPS for web pages when the screen locks. The app keeps your screen awake during a run; put the phone in an armband or a pocket with the screen facing out.</li>
       <li><b>Install it.</b> In Chrome, open the ⋮ menu and choose <i>Add to Home screen</i> or <i>Install app</i>. It then opens full screen and works without a connection.</li>
       <li><b>Look over your route on Wi-Fi.</b> Map squares you've viewed are kept on your phone, so the map still shows where you've looked if you lose signal. Directions and off-route alerts never need signal.</li>
+      <li><b>Chime language:</b> rising notes = turn right, falling notes = turn left, three low notes = turn around. Vibration: one long buzz = right, three short = left. Useful if the voice can't be heard.</li>
+      <li><b>No voice?</b> Tap <i>Test voice</i> in Settings. Spoken directions use your phone's text-to-speech engine; if it has no English voice installed, only the chime plays.</li>
       <li><b>Podcasts:</b> the chime and voice play through your earbuds. Android usually lowers or briefly pauses your podcast while the voice speaks.</li>
       <li>Try the demo at home: it plays a run along your route, misses a turn on purpose, and shows how the app gets you back.</li>
     </ul>
@@ -201,6 +206,7 @@ select{min-height:44px;border:1.5px solid var(--line);border-radius:10px;backgro
   <div class="sign off" id="off" hidden><div id="oarrow"></div><div><div id="olab">Off route</div><div id="otext"></div></div><div id="onote"></div></div>
   <div class="mapwrap"><div id="map" class="m"></div>
     <button id="recenter" class="float" hidden>Recenter</button>
+    <button id="vbadge" class="float" hidden></button>
     <div id="demoBadge" class="float" hidden>Demo run <button id="spd">5×</button></div>
   </div>
   <div id="stats">
@@ -505,9 +511,44 @@ $('#psave').addEventListener('click',()=>{const res=pl.mode==='loop'?pl.res:draw
     pl.res=null;pl.pts=[];pl.segs=[];$('#pname').value='';pstat('');if(pmap)requestAnimationFrame(()=>pmap.invalidateSize())}catch(e){pstat(e.message,true)}});
 
 /* ---------- alerts: chime, voice, vibration ---------- */
-function say(t){if(!S.voice||muted||!('speechSynthesis' in window))return;try{const u=new SpeechSynthesisUtterance(t);u.rate=1.05;u.volume=1;speechSynthesis.speak(u)}catch(e){}}
+/* Speech: Android's text-to-speech can fail silently (no engine, missing voice data,
+   a stuck queue). So pick an English voice that works offline, keep each utterance
+   referenced until it finishes, watch for it to actually start, retry once, and
+   tell the runner when the voice isn't playing instead of failing quietly. */
+const hasTTS='speechSynthesis' in window;let vPick=null,voiceOK=null,vErr='';const utts=[];
+function pickVoice(){if(!hasTTS)return null;let vs=[];try{vs=speechSynthesis.getVoices()||[]}catch(e){}
+  const en=vs.filter(v=>/^en/i.test(v.lang||'')),us=en.filter(v=>/^en[-_]US/i.test(v.lang));
+  vPick=us.find(v=>v.localService)||en.find(v=>v.localService)||us[0]||en[0]||vs.find(v=>v.default)||vs[0]||null;return vPick}
+if(hasTTS){pickVoice();try{speechSynthesis.addEventListener('voiceschanged',pickVoice)}catch(e){}}
+function speak(t,cb,retry){
+  if(!hasTTS){cb&&cb(false,'unsupported');return}
+  const ss=speechSynthesis;let u,started=false,over=false,w;
+  try{if(ss.paused)ss.resume();
+    const stuck=utts.find(x=>x._t0&&Date.now()-x._t0>15000);if(stuck){ss.cancel();utts.length=0}
+    u=new SpeechSynthesisUtterance(t);if(!vPick)pickVoice();
+    if(vPick&&!retry){u.voice=vPick;u.lang=vPick.lang}else u.lang=(vPick&&vPick.lang)||'en-US';
+    u.rate=1.05;u.volume=1;utts.push(u);
+    const drop=()=>{const i=utts.indexOf(u);if(i>=0)utts.splice(i,1)};
+    const done=(ok,err)=>{if(over)return;over=true;clearTimeout(w);if(!ok)drop();
+      if(!ok&&!retry&&err!=='interrupted'&&err!=='canceled'){try{ss.cancel()}catch(e){}setTimeout(()=>speak(t,cb,true),300);return}
+      if(ok){voiceOK=true;vErr='';showVoiceIssue()}else if(err!=='interrupted'&&err!=='canceled'){voiceOK=false;vErr=err;showVoiceIssue()}
+      cb&&cb(ok,err)};
+    u.onstart=()=>{started=true;u._t0=Date.now();done(true)};
+    u.onend=()=>{drop();if(!started)done(false,'ended without speaking')};
+    u.onerror=e=>{drop();if(!started)done(false,(e&&e.error)||'error')};
+    const arm=()=>{w=setTimeout(()=>{if(started||over)return;
+      if(utts.some(x=>x!==u&&x._t0))return arm();done(false,'no response from the speech engine')},5000)};arm();
+    ss.speak(u);if(ss.paused)ss.resume()}
+  catch(e){clearTimeout(w);if(!over){over=true;voiceOK=false;vErr=e.message||'error';showVoiceIssue();cb&&cb(false,vErr)}}}
+function say(t){if(!S.voice||muted)return;speak(t)}
+function showVoiceIssue(){const b=$('#vbadge');if(!b)return;
+  const why=!S.voice?'Spoken directions are off in Settings. Chimes only.':voiceOK===false?'Voice isn\'t playing on this phone. Chimes and vibration still tell you which way to turn. Tap for help.':'';
+  b.textContent=why;b.hidden=!why||!st}
 function beep(fr){if(!ac||muted||!fr)return;try{fr.forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain(),t0=ac.currentTime+i*.2;
   o.type='triangle';o.frequency.value=f;o.connect(g);g.connect(ac.destination);g.gain.setValueAtTime(.0001,t0);g.gain.exponentialRampToValueAtTime(.9,t0+.02);g.gain.exponentialRampToValueAtTime(.0001,t0+.18);o.start(t0);o.stop(t0+.2)})}catch(e){}}
+const dirOf=t=>/around/i.test(t.base)?'u':/right/i.test(t.base)?'r':/left/i.test(t.base)?'l':'s';
+const TONES={near:{r:[659,988,1319],l:[1319,988,659],u:[523,523,523],s:[880,880,1319]},far:{r:[784,1175],l:[1175,784],u:[523,523],s:[988,1319]}};
+const BUZZ={r:[500],l:[150,100,150,100,150],u:[500,150,500],s:[150,80,150]};
 function cue(text,tones){const fr=tones||(S.chime?[988,1319]:null);beep(fr);if(text){if(fr&&S.voice&&!muted)setTimeout(()=>say(text),fr.length*200+200);else say(text)}}
 const vib=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
 const flash=el=>{el.classList.remove('flash');void el.offsetWidth;el.classList.add('flash')};
@@ -565,9 +606,9 @@ function announce(){
     if(R.total-st.prog>u*.2)cue(`${n} ${S.units==='mi'?(n>1?'miles':'mile'):(n>1?'kilometers':'kilometer')}. ${spoken(R.total-st.prog)} to go.`)}
   if(t.fin){if(td<=20&&!st.done){st.done=true;vib([200,100,200,100,500]);cue(`Route complete. ${spoken(st.prog)} in ${clock(st.now-st.t0).replace(':',' minutes ')} seconds. Great run!`,[660,880,1100])}
     else if(td<=170&&td>60&&!a.far){a.far=1;cue(`${spoken(td)} to the finish.`)}return}
-  if(td<=170&&td>75&&!a.far){a.far=1;cue(`In ${spoken(td)}, ${t.base.toLowerCase()}${t.street?' onto '+t.street:''}.`)}
+  if(td<=170&&td>75&&!a.far){a.far=1;cue(`In ${spoken(td)}, ${t.base.toLowerCase()}${t.street?' onto '+t.street:''}.`,S.chime||voiceOK===false||!S.voice?TONES.far[dirOf(t)]:null)}
   if(td<=35&&!a.near){a.near=a.far=1;const n2=R.turns.find(v=>v.d>t.d+3),then=n2&&n2.d-t.d<110?`, then ${n2.base.toLowerCase()}`:'';
-    vib([150,80,150]);flash($('#sign'));cue(`${t.text}${then}.`,[880,880,1319])}
+    vib(BUZZ[dirOf(t)]);flash($('#sign'));cue(`${t.text}${then}.`,TONES.near[dirOf(t)])}
 }
 function render(){
   const f=st.fix,off=st.off&&st.guide;
@@ -594,7 +635,7 @@ function render(){
 function startRun(demo){
   if(!R)return;
   try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
-  try{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(' '))}catch(e){}
+  try{hasTTS&&speechSynthesis.cancel();utts.length=0}catch(e){}
   st={prog:0,jumpN:0,jumpD:null,started:false,off:false,offN:0,offTimes:0,lastOffSay:0,ann:{},split:1,wrong:0,lastWrong:-1e12,done:false,t0:null,now:0,hist:[],demo,fix:null,follow:true,guide:null};
   $('#setup').hidden=true;$('#nav').hidden=false;$('#demoBadge').hidden=!demo;$('#recenter').hidden=true;
   $('#mute').textContent=muted?'Voice off':'Voice on';window.scrollTo(0,0);
@@ -607,7 +648,7 @@ function startRun(demo){
     layers.me=L.circleMarker([0,0],{radius:9,color:'#fff',weight:3,fillColor:'#1a73e8',fillOpacity:1}).addTo(nmap);
     requestAnimationFrame(()=>{nmap.invalidateSize();nmap.fitBounds(b,{padding:[30,30]})})}
   render();lock();
-  cue(`${demo?'Demo run. ':''}${R.name}. ${spoken(R.total)}, ${R.turns.length} turns.`);
+  beep(S.chime?[988,1319]:null);say(`${demo?'Demo run. ':''}${R.name}. ${spoken(R.total)}, ${R.turns.length} turns.`);showVoiceIssue();
   if(demo)runSim();
   else if(!('geolocation' in navigator)){$('#ttext').textContent='This browser has no location access.'}
   else watchId=navigator.geolocation.watchPosition(p=>onFix(p.coords.latitude,p.coords.longitude,p.coords.accuracy,p.timestamp),
@@ -623,6 +664,20 @@ function endRun(){
 $('#go').addEventListener('click',()=>startRun(false));
 $('#demo').addEventListener('click',()=>startRun(true));
 $('#end').addEventListener('click',endRun);
+const FIX=`<ol><li>Turn up <b>media volume</b> (press volume up while the voice should be talking).</li>
+<li>Phone <b>Settings → General management → Text-to-speech output</b> (search "text-to-speech" if you can't find it).</li>
+<li>Set <b>Preferred engine</b> to <b>Speech Recognition and Synthesis from Google</b> (Google Speech Services). Samsung's engine works too if it has a voice installed.</li>
+<li>Tap the gear next to the engine → <b>Install voice data</b> → <b>English (US)</b> and download it (works offline after).</li>
+<li>Tap <b>Play</b> there to hear a sample, then fully close Chrome / this app and reopen it, and test again.</li></ol>`;
+$('#vtest').addEventListener('click',()=>{const el=$('#vstat');el.className='';
+  if(!hasTTS){el.className='bad';el.innerHTML='This browser has no speech support. Use Chrome.';return}
+  try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
+  try{speechSynthesis.cancel();utts.length=0}catch(e){}pickVoice();el.textContent='Speaking…';
+  speak('Voice check. In 500 feet, turn right onto Canal Street.',(ok,err)=>{
+    if(ok){el.innerHTML=`Speech engine started${vPick?` (voice: ${esc(vPick.name)})`:''}. <b>Did you hear it?</b> If not, check media volume, then the steps below.${FIX}`}
+    else{el.className='bad';el.innerHTML=`The phone's speech engine didn't speak (${esc(err)}${vPick?'':', no voices installed'}). To fix it:${FIX}`}})});
+$('#vbadge').addEventListener('click',()=>{const t=$('#vbadge');if(/Settings/.test(t.textContent)){t.hidden=true;return}
+  speak('Voice check.',ok=>{if(ok){t.hidden=true}else alert('Voice still not playing. After your run: open Settings in this app and tap Test voice for steps to fix it. Until then, listen for the chimes: rising = turn right, falling = turn left, three low = turn around.')})});
 $('#mute').addEventListener('click',()=>{muted=!muted;$('#mute').textContent=muted?'Voice off':'Voice on';if(muted)try{speechSynthesis.cancel()}catch(e){}});
 $('#recenter').addEventListener('click',()=>{if(!st)return;st.follow=true;$('#recenter').hidden=true;render()});
 
